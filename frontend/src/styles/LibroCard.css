@@ -1,0 +1,109 @@
+.libro-card {
+  background: white;
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  transition: all 0.3s ease;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  border: 2px solid transparent;
+}
+
+.libro-card:hover {
+  box-shadow: var(--shadow-lg);
+  transform: translateY(-5px);
+  border-color: var(--color-secondary);
+}
+
+.libro-header {
+  background: linear-gradient(135deg, #3498db, #2980b9);
+  color: white;
+  padding: 15px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+}
+
+.libro-titulo {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 0;
+  flex: 1;
+  margin-right: 10px;
+}
+
+.libro-año {
+  background-color: rgba(255, 255, 255, 0.2);
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.libro-info {
+  padding: 15px;
+  flex: 1;
+  font-size: 13px;
+}
+
+.libro-info p {
+  margin-bottom: 8px;
+  line-height: 1.4;
+}
+
+.libro-autores,
+.libro-generos,
+.libro-editorial,
+.libro-isbn {
+  color: #555;
+}
+
+.libro-autores strong,
+.libro-generos strong,
+.libro-editorial strong,
+.libro-isbn strong {
+  color: var(--color-text);
+}
+
+.libro-descripcion {
+  color: #666;
+  font-style: italic;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid #eee;
+}
+
+.libro-acciones {
+  padding: 12px 15px;
+  border-top: 1px solid #eee;
+  display: flex;
+  gap: 8px;
+}
+
+.libro-acciones-extra {
+  flex-wrap: wrap;
+}
+
+.libro-acciones-extra .btn {
+  flex: 1 1 120px;
+}
+
+.libro-acciones .btn {
+  flex: 1;
+  margin: 0;
+}
+
+@media (max-width: 768px) {
+  .libro-card {
+    margin-bottom: 15px;
+  }
+
+  .libro-titulo {
+    font-size: 14px;
+  }
+
+  .libro-info {
+    font-size: 12px;
+  }
+}

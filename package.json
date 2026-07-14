@@ -1,0 +1,15 @@
+{
+  "scripts": {
+    "start:backend": "node backend/index.js",
+    "start:frontend": "npm --prefix frontend start",
+    "stop:ports": "kill-port 3000 5000",
+    "dev": "npm run stop:ports && concurrently \"npm run start:backend\" \"npm run start:frontend\""
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1",
+    "kill-port": "^2.0.1"
+  },
+  "dependencies": {
+    "mysql2": "^3.17.3"
+  }
+}

@@ -1,0 +1,181 @@
+-- =========================
+-- Usuarios y Admins
+-- =========================
+INSERT INTO Usuario (nombreUsuario, direccion, correo, telefono, comentarios, contrasena)
+VALUES 
+('Axel', 'Calle 1', 'axel@utslrc.edu.mx', '555-0001', 'Usuario de prueba', '1'),
+('Rodolfo', 'Calle 2', 'rodolfo@utslrc.edu.mx', '555-0002', 'Usuario de prueba', '12'),
+('Miguel', 'Calle 3', 'miguel@utslrc.edu.mx', '555-0003', 'Usuario de prueba', '123'),
+('Josue', 'Calle 4', 'josue@utslrc.edu.mx', '555-0004', 'Usuario de prueba', '1234'),
+('Kevin', 'Calle 5', 'kevin@utslrc.edu.mx', '555-0005', 'Usuario de prueba', '12345');
+
+
+INSERT INTO Admin (nombreAdmin, correo, contrasena)
+VALUES 
+('Axel', 'axel.admin@utslrc.edu.mx', 'admin1'),
+('Rodolfo', 'rodolfo.admin@utslrc.edu.mx', 'admin12'),
+('Miguel', 'miguel.admin@utslrc.edu.mx', 'admin123'),
+('Josue', 'josue.admin@utslrc.edu.mx', 'admin1234'),
+('Kevin', 'kevin.admin@utslrc.edu.mx', 'admin12345');
+
+-- =========================
+-- Tipos de préstamo
+-- =========================
+INSERT INTO TipoPrestamo (nombrePrestamo, diasDuracion)
+VALUES 
+('Corto', 3),
+('Normal', 7),
+('Largo', 14);
+
+-- =========================
+-- Editoriales, Autores y Géneros
+-- =========================
+INSERT INTO Editorial (nombreEditorial)
+VALUES 
+('Planeta'),
+('Alfaguara'),
+('Penguin Random House'),
+('Anagrama'),
+('Seix Barral'),
+('Debolsillo');
+
+INSERT INTO Autor (nombreAutor)
+VALUES 
+('Gabriel García Márquez'),
+('Mario Vargas Llosa'),
+('Isabel Allende'),
+('Julio Cortázar'),
+('Carlos Ruiz Zafón'),
+('George Orwell'),
+('J.K. Rowling'),
+('Dan Brown'),
+('Antoine de Saint-Exupéry'),
+('Miguel de Cervantes');
+
+INSERT INTO Genero (nombreGenero)
+VALUES 
+('Novela'),
+('Realismo Mágico'),
+('Fantasía'),
+('Ciencia Ficción'),
+('Distopía'),
+('Misterio'),
+('Aventura'),
+('Clásico'),
+('Drama');
+
+
+-- =========================
+-- Libros con múltiples autores y géneros
+-- =========================
+-- Libro 1
+INSERT INTO Libro (nombreLibro, idEditorial, fechaLanzamiento, fechaIngreso, isbn)
+VALUES ('Cien Años de Soledad', 1, '1967-05-30', CURDATE(), 'ISBN-101');
+INSERT INTO LibroAutor VALUES (1, 1);
+INSERT INTO LibroGenero VALUES (1, 1), (1, 2);
+
+-- Libro 2
+INSERT INTO Libro (nombreLibro, idEditorial, fechaLanzamiento, fechaIngreso, isbn)
+VALUES ('El Amor en los Tiempos del Cólera', 2, '1985-01-01', CURDATE(), 'ISBN-102');
+INSERT INTO LibroAutor VALUES (2, 1);
+INSERT INTO LibroGenero VALUES (2, 1), (2, 9);
+
+-- Libro 3
+INSERT INTO Libro (nombreLibro, idEditorial, fechaLanzamiento, fechaIngreso, isbn)
+VALUES ('La Ciudad y los Perros', 5, '1963-01-01', CURDATE(), 'ISBN-103');
+INSERT INTO LibroAutor VALUES (3, 2);
+INSERT INTO LibroGenero VALUES (3, 1), (3, 9);
+
+-- Libro 4
+INSERT INTO Libro (nombreLibro, idEditorial, fechaLanzamiento, fechaIngreso, isbn)
+VALUES ('La Casa de los Espíritus', 2, '1982-01-01', CURDATE(), 'ISBN-104');
+INSERT INTO LibroAutor VALUES (4, 3);
+INSERT INTO LibroGenero VALUES (4, 1), (4, 2);
+
+-- Libro 5
+INSERT INTO Libro (nombreLibro, idEditorial, fechaLanzamiento, fechaIngreso, isbn)
+VALUES ('Rayuela', 4, '1963-06-28', CURDATE(), 'ISBN-105');
+INSERT INTO LibroAutor VALUES (5, 4);
+INSERT INTO LibroGenero VALUES (5, 1), (5, 9);
+
+-- Libro 6
+INSERT INTO Libro (nombreLibro, idEditorial, fechaLanzamiento, fechaIngreso, isbn)
+VALUES ('La Sombra del Viento', 3, '2001-01-01', CURDATE(), 'ISBN-106');
+INSERT INTO LibroAutor VALUES (6, 5);
+INSERT INTO LibroGenero VALUES (6, 1), (6, 6);
+
+-- Libro 7
+INSERT INTO Libro (nombreLibro, idEditorial, fechaLanzamiento, fechaIngreso, isbn)
+VALUES ('1984', 3, '1949-06-08', CURDATE(), 'ISBN-107');
+INSERT INTO LibroAutor VALUES (7, 6);
+INSERT INTO LibroGenero VALUES (7, 4), (7, 5);
+
+-- Libro 8
+INSERT INTO Libro (nombreLibro, idEditorial, fechaLanzamiento, fechaIngreso, isbn)
+VALUES ('Harry Potter y la Piedra Filosofal', 3, '1997-06-26', CURDATE(), 'ISBN-108');
+INSERT INTO LibroAutor VALUES (8, 7);
+INSERT INTO LibroGenero VALUES (8, 3), (8, 7);
+
+-- Libro 9
+INSERT INTO Libro (nombreLibro, idEditorial, fechaLanzamiento, fechaIngreso, isbn)
+VALUES ('El Código Da Vinci', 3, '2003-03-18', CURDATE(), 'ISBN-109');
+INSERT INTO LibroAutor VALUES (9, 8);
+INSERT INTO LibroGenero VALUES (9, 1), (9, 6);
+
+-- Libro 10
+INSERT INTO Libro (nombreLibro, idEditorial, fechaLanzamiento, fechaIngreso, isbn)
+VALUES ('Don Quijote de la Mancha', 6, '1605-01-16', CURDATE(), 'ISBN-110');
+INSERT INTO LibroAutor VALUES (10, 10);
+INSERT INTO LibroGenero VALUES (10, 8), (10, 7);
+
+-- =========================
+-- Ejemplares en Acervo
+-- =========================
+INSERT INTO Acervo (idLibro, codigoAcervo, estado, comentarios, idTipoPrestamo)
+VALUES
+(1, 'LIB-1001', 'Disponible', 'Buen estado', 1),
+(1, 'LIB-1002', 'Disponible', 'Portada ligera desgaste', 2),
+
+(2, 'LIB-1003', 'Disponible', 'Ejemplar nuevo', 1),
+
+(3, 'LIB-1004', 'Disponible', 'Buen estado', 1),
+(3, 'LIB-1005', 'Mantenimiento', 'Reparación menor', 3),
+
+(4, 'LIB-1006', 'Disponible', 'Buen estado', 1),
+
+(5, 'LIB-1007', 'Disponible', 'Edición antigua', 2),
+
+(6, 'LIB-1008', 'Disponible', 'Nuevo ingreso', 1),
+(6, 'LIB-1009', 'Disponible', 'Buen estado', 2),
+
+(7, 'LIB-1010', 'Disponible', 'Buen estado', 1),
+
+(8, 'LIB-1011', 'Disponible', 'Edición ilustrada', 1),
+(8, 'LIB-1012', 'Disponible', 'Buen estado', 2),
+
+(9, 'LIB-1013', 'Disponible', 'Buen estado', 1),
+
+(10, 'LIB-1014', 'Disponible', 'Edición clásica', 1),
+(10, 'LIB-1015', 'Mantenimiento', 'Restauración', 3);
+
+-- =========================
+-- Préstamos
+-- =========================
+
+-- Préstamo devuelto con retraso
+INSERT INTO Prestamo (idUsuario, idAcervo, idTipoPrestamo, idAdmin, fechaPrestamo, fechaVencimiento, fechaDevolucion, estado)
+VALUES (2, 3, 1, 2, '2026-01-01', '2026-01-08', '2026-01-15', 'Devuelto');
+
+-- =========================
+-- Multas (Adeudo se actualiza vía trigger)
+-- =========================
+INSERT INTO Multa (idPrestamo, diasRetraso, monto, estado)
+VALUES (1, 5, 25.00, 'Pendiente');
+
+
+-- =========================
+-- configuracion multa (dias, maximo dias retraso)
+-- =========================
+INSERT INTO ConfiguracionMulta (montoPorDia, maxDiasRetraso)
+VALUES (5.00, 30);
+

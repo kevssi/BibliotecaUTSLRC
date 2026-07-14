@@ -1,0 +1,1988 @@
+DROP DATABASE IF EXISTS BibliotecaUTSLRC;
+CREATE DATABASE BibliotecaUTSLRC;
+USE BibliotecaUTSLRC;
+
+-- =========================
+-- Tablas principales
+-- =========================
+
+CREATE TABLE Usuario (
+    idUsuario INT AUTO_INCREMENT PRIMARY KEY,
+    nombreUsuario VARCHAR(100) NOT NULL,
+    direccion VARCHAR(150) NOT NULL,
+    correo VARCHAR(100) UNIQUE NOT NULL,
+    telefono VARCHAR(20),
+    comentarios VARCHAR(255),
+    contrasena VARCHAR(100) NOT NULL
+);
+
+CREATE TABLE Admin (
+    idAdmin INT AUTO_INCREMENT PRIMARY KEY,
+    nombreAdmin VARCHAR(100) NOT NULL,
+    correo VARCHAR(100) UNIQUE NOT NULL,
+    contrasena VARCHAR(100) NOT NULL
+);
+
+CREATE TABLE Genero (
+    idGenero INT AUTO_INCREMENT PRIMARY KEY,
+    nombreGenero VARCHAR(100) UNIQUE NOT NULL
+);
+
+CREATE TABLE Autor (
+    idAutor INT AUTO_INCREMENT PRIMARY KEY,
+    nombreAutor VARCHAR(100) NOT NULL
+);
+
+CREATE TABLE TipoPrestamo (
+    idTipoPrestamo INT AUTO_INCREMENT PRIMARY KEY,
+    nombrePrestamo VARCHAR(50) UNIQUE NOT NULL,
+    diasDuracion INT NOT NULL
+);
+
+CREATE TABLE Editorial (
+    idEditorial INT AUTO_INCREMENT PRIMARY KEY,
+    nombreEditorial VARCHAR(50) UNIQUE NOT NULL
+);
+
+CREATE TABLE Libro (
+    idLibro INT AUTO_INCREMENT PRIMARY KEY,
+    nombreLibro VARCHAR(150) NOT NULL,
+    idEditorial INT,
+    fechaLanzamiento DATE,
+    fechaIngreso DATE NOT NULL,
+    isbn VARCHAR(20) UNIQUE,
+    FOREIGN KEY (idEditorial) REFERENCES Editorial(idEditorial)
+        ON DELETE RESTRICT
+        ON UPDATE CASCADE
+);
+
+CREATE TABLE LibroGenero (
+    idLibro INT NOT NULL,
+    idGenero INT NOT NULL,
+    PRIMARY KEY (idLibro, idGenero),
+    FOREIGN KEY (idLibro) REFERENCES Libro(idLibro)
+        ON DELETE CASCADE
+        ON UPDATE CASCADE,
+    FOREIGN KEY (idGenero) REFERENCES Genero(idGenero)
+        ON DELETE CASCADE
+        ON UPDATE CASCADE
+);
+
+CREATE TABLE LibroAutor (
+    idLibro INT NOT NULL,
+    idAutor INT NOT NULL,
+    PRIMARY KEY (idLibro, idAutor),
+    FOREIGN KEY (idLibro) REFERENCES Libro(idLibro)
+        ON DELETE CASCADE
+        ON UPDATE CASCADE,
+    FOREIGN KEY (idAutor) REFERENCES Autor(idAutor)
+        ON DELETE CASCADE
+        ON UPDATE CASCADE
+);
+
+CREATE TABLE Acervo (
+    idAcervo INT AUTO_INCREMENT PRIMARY KEY,
+    idLibro INT NOT NULL,
+    codigoAcervo VARCHAR(20) UNIQUE NOT NULL,
+    estado ENUM('Disponible','Prestado','Mantenimiento','Guardado') DEFAULT 'Disponible',
+    comentarios VARCHAR(255) NULL,
+    idTipoPrestamo INT NOT NULL,
+    FOREIGN KEY (idLibro) REFERENCES Libro(idLibro)
+        ON DELETE CASCADE
+        ON UPDATE CASCADE,
+    FOREIGN KEY (idTipoPrestamo) REFERENCES TipoPrestamo(idTipoPrestamo)
+        ON DELETE RESTRICT
+        ON UPDATE CASCADE
+);
+
+CREATE TABLE Prestamo (
+    idPrestamo INT AUTO_INCREMENT PRIMARY KEY,
+    idUsuario INT NOT NULL,
+    idAcervo INT NOT NULL,
+    idTipoPrestamo INT NOT NULL,
+    idAdmin INT NOT NULL,
+    comentario VARCHAR(255),
+    fechaPrestamo DATETIME NOT NULL,
+    fechaVencimiento DATETIME NOT NULL,
+    fechaDevolucion DATETIME NULL,
+    renovacion BOOLEAN NOT NULL DEFAULT FALSE,
+    estado ENUM('Activo','Devuelto','Vencido') DEFAULT 'Activo',
+    FOREIGN KEY (idUsuario) REFERENCES Usuario(idUsuario)
+        ON DELETE CASCADE
+        ON UPDATE CASCADE,
+    FOREIGN KEY (idAcervo) REFERENCES Acervo(idAcervo)
+        ON DELETE CASCADE
+        ON UPDATE CASCADE,
+    FOREIGN KEY (idTipoPrestamo) REFERENCES TipoPrestamo(idTipoPrestamo)
+        ON DELETE RESTRICT
+        ON UPDATE CASCADE,
+    FOREIGN KEY (idAdmin) REFERENCES Admin(idAdmin)
+        ON DELETE RESTRICT
+        ON UPDATE CASCADE
+);
+
+CREATE TABLE ConfiguracionMulta (
+    idConfig INT AUTO_INCREMENT PRIMARY KEY,
+    montoPorDia DECIMAL(10,2) NOT NULL DEFAULT 5.00,
+    maxDiasRetraso INT NOT NULL DEFAULT 30,
+    fechaUltimaActualizacion DATETIME DEFAULT NOW()
+);
+
+
+CREATE TABLE Multa (
+    idMulta INT AUTO_INCREMENT PRIMARY KEY,
+    idPrestamo INT NOT NULL,
+    diasRetraso INT NOT NULL,
+    monto DECIMAL(10,2) NOT NULL,
+    estado ENUM('Pendiente','Pagada','Condonado'),
+    fechaGenerada DATETIME DEFAULT NOW(),
+    idAdminPago INT NULL,
+    FOREIGN KEY (idPrestamo) REFERENCES Prestamo(idPrestamo)
+        ON DELETE CASCADE
+        ON UPDATE CASCADE,
+	FOREIGN KEY (idAdminPago) REFERENCES Admin(idAdmin) 
+	ON DELETE SET NULL 
+	ON UPDATE CASCADE
+);
+
+CREATE TABLE Adeudo (
+    idAdeudo INT AUTO_INCREMENT PRIMARY KEY,
+    idUsuario INT NOT NULL,
+    totalAdeudo DECIMAL(10,2) NOT NULL DEFAULT 0,
+    ultimaActualizacion DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE (idUsuario),
+    FOREIGN KEY (idUsuario) REFERENCES Usuario(idUsuario)
+);
+
+
+-- =========================
+-- Índices
+-- =========================
+CREATE INDEX idx_isbn ON Libro(isbn);
+CREATE INDEX idx_nombreLibro ON Libro(nombreLibro);
+CREATE INDEX idx_codigoAcervo ON Acervo(codigoAcervo);
+
+DELIMITER $$
+
+-- 1. Agregar editorial a tabla
+CREATE PROCEDURE sp_admin_agregar_editorial_tabla(IN p_nombreEditorial VARCHAR(50))
+BEGIN
+    DECLARE existe INT;
+    SELECT COUNT(*) INTO existe FROM Editorial WHERE nombreEditorial = p_nombreEditorial;
+    IF existe > 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'La editorial ya existe';
+    END IF;
+    INSERT INTO Editorial (nombreEditorial) VALUES (p_nombreEditorial);
+END$$
+
+-- 2. Agregar libro con su primer ejemplar
+DELIMITER $$
+
+CREATE PROCEDURE sp_admin_agregar_libro_primer_ejemplar(
+    IN p_nombreLibro VARCHAR(200),
+    IN p_idEditorial INT,
+    IN p_fechaLanzamiento DATE,
+    IN p_isbn VARCHAR(20),
+    IN p_autores TEXT, -- lista de IDs de autores separados por comas
+    IN p_generos TEXT  -- lista de IDs de géneros separados por comas
+)
+BEGIN
+    DECLARE v_idLibro INT;
+    DECLARE v_autorId VARCHAR(10);
+    DECLARE v_generoId VARCHAR(10);
+    DECLARE v_pos INT;
+
+    START TRANSACTION;
+
+    -- Insertar libro
+    INSERT INTO Libro (nombreLibro, idEditorial, fechaLanzamiento, fechaIngreso, isbn)
+    VALUES (p_nombreLibro, p_idEditorial, p_fechaLanzamiento, CURDATE(), p_isbn);
+
+    SET v_idLibro = LAST_INSERT_ID();
+
+    -- Insertar autores (recorriendo la lista separada por comas)
+    SET v_pos = 1;
+    WHILE v_pos > 0 DO
+        SET v_pos = LOCATE(',', p_autores);
+        IF v_pos > 0 THEN
+            SET v_autorId = SUBSTRING(p_autores, 1, v_pos - 1);
+            SET p_autores = SUBSTRING(p_autores, v_pos + 1);
+        ELSE
+            SET v_autorId = p_autores;
+        END IF;
+
+        IF v_autorId <> '' THEN
+            INSERT INTO LibroAutor (idLibro, idAutor) VALUES (v_idLibro, CAST(v_autorId AS UNSIGNED));
+        END IF;
+    END WHILE;
+
+    -- Insertar géneros (recorriendo la lista separada por comas)
+    SET v_pos = 1;
+    WHILE v_pos > 0 DO
+        SET v_pos = LOCATE(',', p_generos);
+        IF v_pos > 0 THEN
+            SET v_generoId = SUBSTRING(p_generos, 1, v_pos - 1);
+            SET p_generos = SUBSTRING(p_generos, v_pos + 1);
+        ELSE
+            SET v_generoId = p_generos;
+        END IF;
+
+        IF v_generoId <> '' THEN
+            INSERT INTO LibroGenero (idLibro, idGenero) VALUES (v_idLibro, CAST(v_generoId AS UNSIGNED));
+        END IF;
+    END WHILE;
+
+    COMMIT;
+END$$
+
+DELIMITER ;
+
+
+-- 3. Agregar ejemplar adicional de un libro existente
+DELIMITER $$
+
+CREATE PROCEDURE sp_admin_agregar_ejemplar_libro_existente(
+    IN p_idLibro INT,
+    IN p_estado ENUM('Disponible','Mantenimiento','Guardado'),
+    IN p_comentarios VARCHAR(255),
+    IN p_idTipoPrestamo INT
+)
+BEGIN
+    DECLARE nuevoCodigo VARCHAR(20);
+
+    -- Generar código único de acervo
+    SELECT CONCAT('LIB-', LPAD(IFNULL(MAX(idAcervo)+1,1),4,'0'))
+    INTO nuevoCodigo
+    FROM Acervo;
+
+    -- Insertar ejemplar con tipo de préstamo elegido por el admin
+    INSERT INTO Acervo (idLibro, codigoAcervo, estado, comentarios, idTipoPrestamo)
+    VALUES (p_idLibro, nuevoCodigo, p_estado, p_comentarios, p_idTipoPrestamo);
+END$$
+
+DELIMITER ;
+
+
+-- 5. Prestar libro fines de semana no cuentan para los dias prestados
+DELIMITER $$
+
+CREATE PROCEDURE sp_acervo_prestar_libro(
+    IN p_idUsuario INT,
+    IN p_codigoAcervo VARCHAR(20),
+    IN p_idAdmin INT
+)
+BEGIN
+    DECLARE v_idAcervo INT;
+    DECLARE v_estado VARCHAR(20);
+    DECLARE v_idTipoPrestamo INT;
+    DECLARE v_diasPrestamo INT;
+    DECLARE v_fechaVencimiento DATE;
+
+    START TRANSACTION;
+
+    SELECT idAcervo, estado, idTipoPrestamo
+    INTO v_idAcervo, v_estado, v_idTipoPrestamo
+    FROM Acervo
+    WHERE codigoAcervo = p_codigoAcervo;
+
+    IF v_idAcervo IS NULL THEN
+        ROLLBACK;
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Ejemplar no existe';
+    END IF;
+
+    IF v_estado <> 'Disponible' THEN
+        ROLLBACK;
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Ejemplar no disponible';
+    END IF;
+
+    SELECT diasDuracion INTO v_diasPrestamo
+    FROM TipoPrestamo
+    WHERE idTipoPrestamo = v_idTipoPrestamo;
+
+    SET v_fechaVencimiento = DATE_ADD(CURDATE(), INTERVAL v_diasPrestamo DAY);
+
+    -- Ajustar si cae en sábado o domingo
+    IF WEEKDAY(v_fechaVencimiento) = 5 THEN
+        SET v_fechaVencimiento = DATE_ADD(v_fechaVencimiento, INTERVAL 2 DAY);
+    ELSEIF WEEKDAY(v_fechaVencimiento) = 6 THEN
+        SET v_fechaVencimiento = DATE_ADD(v_fechaVencimiento, INTERVAL 1 DAY);
+    END IF;
+
+    INSERT INTO Prestamo (
+        idUsuario, idAcervo, idTipoPrestamo, idAdmin,
+        fechaPrestamo, fechaVencimiento, estado
+    )
+    VALUES (
+        p_idUsuario, v_idAcervo, v_idTipoPrestamo, p_idAdmin,
+        NOW(), v_fechaVencimiento, 'Activo'
+    );
+
+    UPDATE Acervo SET estado = 'Prestado' WHERE idAcervo = v_idAcervo;
+
+    COMMIT;
+END$$
+
+DELIMITER ;
+
+
+-- 6. Devolver prestamo (en dia actual)
+DELIMITER $$
+CREATE PROCEDURE sp_admin_devolver_prestamo_libro(IN p_codigoAcervo VARCHAR(20))
+BEGIN
+    DECLARE v_idAcervo INT;
+    DECLARE v_idPrestamo INT;
+
+    START TRANSACTION;
+
+    SELECT idAcervo INTO v_idAcervo FROM Acervo WHERE codigoAcervo = p_codigoAcervo;
+    IF v_idAcervo IS NULL THEN
+        ROLLBACK;
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Ejemplar no existe';
+    END IF;
+
+    SELECT idPrestamo INTO v_idPrestamo
+    FROM Prestamo
+    WHERE idAcervo = v_idAcervo AND estado = 'Activo'
+    LIMIT 1;
+
+    IF v_idPrestamo IS NULL THEN
+        ROLLBACK;
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'No hay préstamo activo';
+    END IF;
+
+    UPDATE Prestamo SET fechaDevolucion = NOW(), estado = 'Devuelto'
+    WHERE idPrestamo = v_idPrestamo;
+
+    UPDATE Acervo SET estado = 'Disponible' WHERE idAcervo = v_idAcervo;
+
+    COMMIT;
+END$$
+
+-- Devolver libro en cualquier fecha
+DELIMITER $$
+
+CREATE PROCEDURE sp_admin_devolver_prestamo_cualquier_fecha(
+    IN p_codigoAcervo VARCHAR(20),
+    IN p_fechaDevolucion DATETIME
+)
+BEGIN
+    DECLARE v_idAcervo INT;
+    DECLARE v_idPrestamo INT;
+
+    START TRANSACTION;
+
+    -- Validar ejemplar
+    SELECT idAcervo INTO v_idAcervo
+    FROM Acervo
+    WHERE codigoAcervo = p_codigoAcervo;
+
+    IF v_idAcervo IS NULL THEN
+        ROLLBACK;
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'Ejemplar no existe';
+    END IF;
+
+    -- Validar préstamo activo
+    SELECT idPrestamo INTO v_idPrestamo
+    FROM Prestamo
+    WHERE idAcervo = v_idAcervo
+      AND estado = 'Activo'
+    LIMIT 1;
+
+    IF v_idPrestamo IS NULL THEN
+        ROLLBACK;
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'No hay préstamo activo';
+    END IF;
+
+    -- Actualizar préstamo con fecha elegida
+    UPDATE Prestamo
+    SET fechaDevolucion = p_fechaDevolucion,
+        estado = 'Devuelto'
+    WHERE idPrestamo = v_idPrestamo;
+
+    -- Actualizar acervo
+    UPDATE Acervo
+    SET estado = 'Disponible'
+    WHERE idAcervo = v_idAcervo;
+
+    COMMIT;
+END$$
+
+DELIMITER ;
+
+-- 7. Pagar una multa
+DELIMITER $$
+
+CREATE PROCEDURE sp_tesoreria_pagar_multa_individual(
+    IN p_idMulta INT,
+    IN p_idAdmin INT
+)
+BEGIN
+    DECLARE v_monto DECIMAL(10,2);
+    DECLARE v_idUsuario INT;
+
+    START TRANSACTION;
+
+    -- Verificar que la multa existe y está pendiente
+    SELECT m.monto, p.idUsuario
+    INTO v_monto, v_idUsuario
+    FROM Multa m
+    JOIN Prestamo p ON m.idPrestamo = p.idPrestamo
+    WHERE m.idMulta = p_idMulta
+      AND m.estado = 'Pendiente'
+    FOR UPDATE;
+
+    IF v_monto IS NULL THEN
+        ROLLBACK;
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'La multa no existe o ya está pagada/condonada';
+    END IF;
+
+    -- Marcar la multa como pagada
+    UPDATE Multa
+    SET estado = 'Pagada',
+        idAdminPago = p_idAdmin
+    WHERE idMulta = p_idMulta;
+
+    -- Actualizar el adeudo del usuario
+    UPDATE Adeudo
+    SET totalAdeudo = totalAdeudo - v_monto
+    WHERE idUsuario = v_idUsuario;
+
+    COMMIT;
+END$$
+
+DELIMITER ;
+
+-- Pagar todas las multas usuario
+
+DELIMITER $$
+
+CREATE PROCEDURE sp_tesoreria_pagar_multas(
+    IN p_idUsuario INT,
+    IN p_idAdmin INT
+)
+BEGIN
+    DECLARE total DECIMAL(10,2);
+
+    START TRANSACTION;
+
+    -- Verificar adeudo actual
+    SELECT totalAdeudo INTO total
+    FROM Adeudo
+    WHERE idUsuario = p_idUsuario
+    FOR UPDATE;
+
+    IF total IS NULL OR total = 0 THEN
+        ROLLBACK;
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'El usuario no tiene adeudos';
+    END IF;
+
+    -- Marcar todas las multas pendientes como pagadas
+    UPDATE Multa m
+    JOIN Prestamo p ON m.idPrestamo = p.idPrestamo
+    SET m.estado = 'Pagada',
+        m.idAdminPago = p_idAdmin
+    WHERE p.idUsuario = p_idUsuario
+      AND m.estado = 'Pendiente';
+
+    -- Actualizar adeudo del usuario
+    UPDATE Adeudo 
+    SET totalAdeudo = 0
+    WHERE idUsuario = p_idUsuario;
+
+    COMMIT;
+END$$
+
+DELIMITER ;
+
+-- Cambiar editorial de libro
+
+DELIMITER $$
+
+CREATE PROCEDURE sp_admin_cambiar_editorial_libro(
+    IN p_idLibro INT,
+    IN p_idEditorial INT
+)
+BEGIN
+    -- Verificar que el libro existe
+    IF NOT EXISTS (
+        SELECT 1 FROM Libro WHERE idLibro = p_idLibro
+    ) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'El libro no existe';
+    END IF;
+
+    -- Verificar que la editorial existe
+    IF NOT EXISTS (
+        SELECT 1 FROM Editorial WHERE idEditorial = p_idEditorial
+    ) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'La editorial no existe';
+    END IF;
+
+    -- Actualizar el libro con la nueva editorial
+    UPDATE Libro
+    SET idEditorial = p_idEditorial
+    WHERE idLibro = p_idLibro;
+END$$
+
+DELIMITER ;
+
+
+-- Calcular días hábiles de retraso
+DELIMITER $$
+CREATE FUNCTION fn_dias_habiles_retraso(p_fechaVencimiento DATETIME, p_fechaDevolucion DATETIME)
+RETURNS INT DETERMINISTIC
+BEGIN
+    DECLARE dias INT DEFAULT 0;
+    DECLARE fechaActual DATE;
+    IF p_fechaDevolucion <= p_fechaVencimiento THEN RETURN 0; END IF;
+    SET fechaActual = DATE(p_fechaVencimiento);
+    WHILE fechaActual < DATE(p_fechaDevolucion) DO
+        SET fechaActual = DATE_ADD(fechaActual, INTERVAL 1 DAY);
+        IF DAYOFWEEK(fechaActual) NOT IN (1,7) THEN SET dias = dias + 1; END IF;
+    END WHILE;
+    RETURN dias;
+END$$
+
+-- Calcular multa según configuración
+CREATE FUNCTION fn_calcular_multa(fecha_venc DATE, fecha_dev DATE)
+RETURNS DECIMAL(10,2) DETERMINISTIC
+BEGIN
+    DECLARE dias INT;
+    DECLARE costo DECIMAL(10,2);
+    IF fecha_dev <= fecha_venc THEN RETURN 0; END IF;
+    SET dias = fn_dias_habiles_retraso(fecha_venc, fecha_dev);
+    SELECT costoPorDia INTO costo FROM ConfiguracionMulta ORDER BY idConfig DESC LIMIT 1;
+    RETURN dias * costo;
+END$$
+
+DELIMITER ;
+
+
+DELIMITER $$
+
+-- Generar multa al devolver ejemplar con retraso
+DELIMITER $$
+
+CREATE TRIGGER trg_generar_multa
+AFTER UPDATE ON Prestamo
+FOR EACH ROW
+BEGIN
+    DECLARE v_diasHabiles INT;
+    DECLARE v_montoPorDia DECIMAL(10,2);
+    DECLARE v_maxDias INT;
+    DECLARE v_monto DECIMAL(10,2);
+
+    -- Solo si se devolvió tarde
+    IF NEW.estado = 'Devuelto' AND NEW.fechaDevolucion > NEW.fechaVencimiento THEN
+        -- Calcular días hábiles de retraso
+        SET v_diasHabiles = dias_habiles(NEW.fechaVencimiento, NEW.fechaDevolucion);
+
+        -- Obtener configuración actual
+        SELECT montoPorDia, maxDiasRetraso
+        INTO v_montoPorDia, v_maxDias
+        FROM ConfiguracionMulta
+        ORDER BY idConfig DESC LIMIT 1;
+
+        -- Limitar días de retraso
+        IF v_diasHabiles > v_maxDias THEN
+            SET v_diasHabiles = v_maxDias;
+        END IF;
+
+        -- Calcular monto
+        SET v_monto = v_diasHabiles * v_montoPorDia;
+
+        -- Insertar multa
+        INSERT INTO Multa (idPrestamo, diasRetraso, monto, estado, fechaGenerada)
+        VALUES (NEW.idPrestamo, v_diasHabiles, v_monto, 'Pendiente', NOW());
+    END IF;
+END$$
+
+DELIMITER ;
+
+-- Actualizar adeudo al generar multa
+DELIMITER $$
+
+CREATE TRIGGER trg_actualizar_adeudo
+AFTER INSERT ON Multa
+FOR EACH ROW
+BEGIN
+    DECLARE existe INT;
+
+    -- Verificar si el usuario ya tiene registro en Adeudo
+    SELECT COUNT(*)
+    INTO existe
+    FROM Adeudo
+    WHERE idUsuario = (
+        SELECT idUsuario
+        FROM Prestamo
+        WHERE idPrestamo = NEW.idPrestamo
+    );
+
+    IF existe > 0 THEN
+        -- Actualizar adeudo existente
+        UPDATE Adeudo
+        SET totalAdeudo = totalAdeudo + NEW.monto
+        WHERE idUsuario = (
+            SELECT idUsuario
+            FROM Prestamo
+            WHERE idPrestamo = NEW.idPrestamo
+        );
+    ELSE
+        -- Crear nuevo registro de adeudo
+        INSERT INTO Adeudo (idUsuario, totalAdeudo)
+        VALUES (
+            (SELECT idUsuario FROM Prestamo WHERE idPrestamo = NEW.idPrestamo),
+            NEW.monto
+        );
+    END IF;
+END$$
+
+DELIMITER ;
+
+-- Mostrar todos los libros con CodigoAcervo
+DELIMITER $$
+
+CREATE PROCEDURE sp_admin_listar_todos_los_ejemplares_fisicos()
+BEGIN
+    SELECT 
+        ac.idAcervo,
+        ac.codigoAcervo,
+        l.nombreLibro AS libro,   -- nombre del libro justo después del código
+        ac.estado,
+        ac.comentarios,
+        tp.nombrePrestamo AS tipoPrestamo
+    FROM Acervo ac
+    JOIN Libro l ON ac.idLibro = l.idLibro
+    JOIN TipoPrestamo tp ON ac.idTipoPrestamo = tp.idTipoPrestamo
+    ORDER BY l.nombreLibro ASC, ac.codigoAcervo ASC;
+END$$
+
+DELIMITER ;
+
+-- Mostrar solo un libro codigo acervo
+DELIMITER $$
+
+CREATE PROCEDURE sp_admin_ver_un_ejemplar_fisico(
+    IN p_codigoAcervo VARCHAR(20)
+)
+BEGIN
+    SELECT 
+        ac.idAcervo,
+        ac.codigoAcervo,
+        ac.estado,
+        ac.comentarios,
+        tp.nombrePrestamo AS tipoPrestamo,
+        l.nombreLibro AS libro
+    FROM Acervo ac
+    JOIN Libro l ON ac.idLibro = l.idLibro
+    JOIN TipoPrestamo tp ON ac.idTipoPrestamo = tp.idTipoPrestamo
+    WHERE ac.codigoAcervo = p_codigoAcervo;
+END$$
+
+DELIMITER ;
+
+
+-- modificar estado libro
+DELIMITER $$
+
+CREATE PROCEDURE sp_admin_modificar_ejemplar_fisico(
+    IN p_codigoAcervo VARCHAR(20),
+    IN p_nuevoCodigoAcervo VARCHAR(20),
+    IN p_nuevoEstado ENUM('Disponible','Prestado','Mantenimiento','Guardado'),
+    IN p_nuevosComentarios VARCHAR(255),
+    IN p_idTipoPrestamo INT
+)
+BEGIN
+    -- Validar que ningún parámetro sea NULL
+    IF p_codigoAcervo IS NULL OR p_nuevoCodigoAcervo IS NULL 
+       OR p_nuevoEstado IS NULL OR p_nuevosComentarios IS NULL 
+       OR p_idTipoPrestamo IS NULL THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Ningún parámetro puede ser NULL';
+    END IF;
+
+    -- Validar estado
+    IF p_nuevoEstado NOT IN ('Disponible','Prestado','Mantenimiento','Guardado') THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Estado no válido';
+    END IF;
+
+    -- Validar que el tipo de préstamo exista
+    IF (SELECT COUNT(*) FROM TipoPrestamo WHERE idTipoPrestamo = p_idTipoPrestamo) = 0 THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Tipo de préstamo no existe';
+    END IF;
+
+    -- Actualizar ejemplar (todos los campos)
+    UPDATE Acervo
+    SET 
+        codigoAcervo = p_nuevoCodigoAcervo,
+        estado = p_nuevoEstado,
+        comentarios = p_nuevosComentarios,
+        idTipoPrestamo = p_idTipoPrestamo
+    WHERE codigoAcervo = p_codigoAcervo;
+END$$
+
+DELIMITER ;
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+-- Modificar editorial de libro
+
+DELIMITER $$
+
+CREATE PROCEDURE sp_sistema_modificar_editorial_libro(
+    IN p_idLibro INT,
+    IN p_idEditorial INT
+)
+BEGIN
+    -- Verificar que el libro existe
+    IF NOT EXISTS (
+        SELECT 1 FROM Libro WHERE idLibro = p_idLibro
+    ) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'El libro no existe';
+    END IF;
+
+    -- Verificar que la editorial existe
+    IF NOT EXISTS (
+        SELECT 1 FROM Editorial WHERE idEditorial = p_idEditorial
+    ) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'La editorial no existe';
+    END IF;
+
+    -- Actualizar el libro con la nueva editorial
+    UPDATE Libro
+    SET idEditorial = p_idEditorial
+    WHERE idLibro = p_idLibro;
+END$$
+
+DELIMITER ;
+
+
+-- Devuelve cuántos ejemplares de un libro están disponibles.
+
+DELIMITER $$
+
+CREATE FUNCTION fn_disponibilidad_libro(p_idLibro INT)
+RETURNS INT DETERMINISTIC
+BEGIN
+    DECLARE disponibles INT;
+
+    SELECT COUNT(*) INTO disponibles
+    FROM Acervo
+    WHERE idLibro = p_idLibro
+      AND estado = 'Disponible';
+
+    RETURN disponibles;
+END$$
+
+DELIMITER ;
+
+
+--Devuelve el total de multas pendientes de un usuario.
+DELIMITER $$
+
+CREATE FUNCTION fn_total_multas_usuario(p_idUsuario INT)
+RETURNS DECIMAL(10,2) DETERMINISTIC
+BEGIN
+    DECLARE total DECIMAL(10,2);
+    SELECT IFNULL(SUM(monto),0) INTO total
+    FROM Multa m
+    JOIN Prestamo p ON m.idPrestamo = p.idPrestamo
+    WHERE p.idUsuario = p_idUsuario AND m.pagada = FALSE;
+    RETURN total;
+END$$
+
+DELIMITER ;
+
+-- Permite buscar por título, autor, género o ISB, editorial, año y muestra DISPONIBILIDAD DE COPIAS
+
+DELIMITER $$
+
+CREATE PROCEDURE sp_acervo_buscar_libro(
+    IN p_busqueda VARCHAR(150)
+)
+BEGIN
+    SELECT 
+        l.idLibro, 
+        l.nombreLibro, 
+        l.isbn, 
+        e.nombreEditorial,
+        IFNULL(GROUP_CONCAT(DISTINCT a.nombreAutor ORDER BY a.nombreAutor SEPARATOR ', '), 'Sin autores') AS autores,
+        IFNULL(GROUP_CONCAT(DISTINCT g.nombreGenero ORDER BY g.nombreGenero SEPARATOR ', '), 'Sin géneros') AS generos,
+        fn_disponibilidad_libro(l.idLibro) AS ejemplaresDisponibles
+    FROM Libro l
+    LEFT JOIN Editorial e ON l.idEditorial = e.idEditorial
+    LEFT JOIN LibroAutor la ON l.idLibro = la.idLibro
+    LEFT JOIN Autor a ON la.idAutor = a.idAutor
+    LEFT JOIN LibroGenero lg ON l.idLibro = lg.idLibro
+    LEFT JOIN Genero g ON lg.idGenero = g.idGenero
+    WHERE l.nombreLibro LIKE CONCAT('%', p_busqueda, '%')
+       OR l.isbn LIKE CONCAT('%', p_busqueda, '%')
+       OR a.nombreAutor LIKE CONCAT('%', p_busqueda, '%')
+       OR g.nombreGenero LIKE CONCAT('%', p_busqueda, '%')
+       OR e.nombreEditorial LIKE CONCAT('%', p_busqueda, '%')
+       OR l.fechaLanzamiento LIKE CONCAT('%', p_busqueda, '%')
+    GROUP BY l.idLibro, l.nombreLibro, l.isbn, e.nombreEditorial;
+END$$
+
+DELIMITER ;
+
+-- Renovar prestamo
+DELIMITER $$
+
+CREATE PROCEDURE sp_admin_renovar_prestamo_libro(
+    IN p_codigoAcervo VARCHAR(20)
+)
+BEGIN
+    DECLARE v_idAcervo INT;
+    DECLARE v_idPrestamo INT;
+    DECLARE v_idTipoPrestamo INT;
+    DECLARE v_diasPrestamo INT;
+    DECLARE v_renovacion BOOLEAN;
+    DECLARE v_nuevaFecha DATE;
+
+    -- Buscar ejemplar por código
+    SELECT idAcervo INTO v_idAcervo
+    FROM Acervo
+    WHERE codigoAcervo = p_codigoAcervo;
+
+    IF v_idAcervo IS NULL THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Ejemplar no existe';
+    END IF;
+
+    -- Buscar préstamo activo de ese ejemplar
+    SELECT idPrestamo, idTipoPrestamo, renovacion
+    INTO v_idPrestamo, v_idTipoPrestamo, v_renovacion
+    FROM Prestamo
+    WHERE idAcervo = v_idAcervo
+      AND estado = 'Activo'
+    LIMIT 1;
+
+    IF v_idPrestamo IS NULL THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'No hay préstamo activo para este ejemplar';
+    END IF;
+
+    -- Validar si ya fue renovado
+    IF v_renovacion = TRUE THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Este préstamo ya fue renovado una vez';
+    END IF;
+
+    -- Obtener duración del préstamo
+    SELECT diasDuracion INTO v_diasPrestamo
+    FROM TipoPrestamo
+    WHERE idTipoPrestamo = v_idTipoPrestamo;
+
+    -- Calcular nueva fecha de vencimiento (contando fines de semana)
+    SELECT DATE_ADD(fechaVencimiento, INTERVAL v_diasPrestamo DAY)
+    INTO v_nuevaFecha
+    FROM Prestamo
+    WHERE idPrestamo = v_idPrestamo;
+
+    -- Ajustar si cae en sábado o domingo → mover al lunes
+    IF DAYOFWEEK(v_nuevaFecha) = 7 THEN
+        -- sábado → sumar 2 días
+        SET v_nuevaFecha = DATE_ADD(v_nuevaFecha, INTERVAL 2 DAY);
+    ELSEIF DAYOFWEEK(v_nuevaFecha) = 1 THEN
+        -- domingo → sumar 1 día
+        SET v_nuevaFecha = DATE_ADD(v_nuevaFecha, INTERVAL 1 DAY);
+    END IF;
+
+    -- Extender fecha de vencimiento y marcar como renovado
+    UPDATE Prestamo
+    SET fechaVencimiento = v_nuevaFecha,
+        renovacion = TRUE
+    WHERE idPrestamo = v_idPrestamo;
+END$$
+
+DELIMITER ;
+
+
+-- devuelve todos los préstamos de un usuario, tanto activos como devueltos.
+DELIMITER $$
+
+CREATE PROCEDURE sp_usuario_historial_prestamos_usuario(
+    IN p_idUsuario INT
+)
+BEGIN
+    SELECT p.idPrestamo, a.codigoAcervo, l.nombreLibro, p.fechaPrestamo, p.fechaVencimiento,
+           p.fechaDevolucion, p.estado, p.renovacion
+    FROM Prestamo p
+    JOIN Acervo a ON p.idAcervo = a.idAcervo
+    JOIN Libro l ON a.idLibro = l.idLibro
+    WHERE p.idUsuario = p_idUsuario
+    ORDER BY p.fechaPrestamo DESC;
+END$$
+
+DELIMITER ;
+
+-- Ver multas usuario por ID
+DELIMITER $$
+
+CREATE PROCEDURE sp_tesoreria_multas_usuario(IN p_idUsuario INT)
+BEGIN
+    SELECT 
+        m.idMulta,
+        l.nombreLibro,
+        p.fechaPrestamo,
+        p.fechaVencimiento,
+        p.fechaDevolucion,
+        m.diasRetraso,
+        m.monto AS costoMulta,
+        m.estado AS estadoMulta,   -- usar directamente el campo ENUM
+        m.fechaGenerada
+    FROM Multa m
+    JOIN Prestamo p ON m.idPrestamo = p.idPrestamo
+    JOIN Acervo ac ON p.idAcervo = ac.idAcervo
+    JOIN Libro l ON ac.idLibro = l.idLibro
+    WHERE p.idUsuario = p_idUsuario
+    ORDER BY m.fechaGenerada DESC;
+END$$
+
+DELIMITER ;
+
+-- condar multas
+
+DELIMITER $$
+
+CREATE PROCEDURE sp_admin_condonar_multa(
+    IN p_idMulta INT,
+    IN p_idAdmin INT
+)
+BEGIN
+    DECLARE v_idUsuario INT;
+    DECLARE v_monto DECIMAL(10,2);
+
+    START TRANSACTION;
+
+    -- Obtener usuario y monto de la multa
+    SELECT p.idUsuario, m.monto
+    INTO v_idUsuario, v_monto
+    FROM Multa m
+    JOIN Prestamo p ON m.idPrestamo = p.idPrestamo
+    WHERE m.idMulta = p_idMulta;
+
+    IF v_idUsuario IS NULL THEN
+        ROLLBACK;
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Multa no existe';
+    END IF;
+
+    -- Actualizar estado de la multa
+    UPDATE Multa
+    SET estado = 'Condonado',
+        idAdminPago = p_idAdmin
+    WHERE idMulta = p_idMulta;
+
+    -- Restar el adeudo del usuario
+    UPDATE Adeudo
+    SET totalAdeudo = totalAdeudo - v_monto
+    WHERE idUsuario = v_idUsuario;
+
+    COMMIT;
+END$$
+
+DELIMITER ;
+
+-- Ver resumen simple estado usuario
+DELIMITER $$
+
+CREATE PROCEDURE sp_ver_resumen_usuario_simple(
+    IN p_idUsuario INT
+)
+BEGIN
+    SELECT 
+        u.idUsuario,
+        u.nombreUsuario,
+        COUNT(CASE WHEN p.estado = 'Activo' THEN 1 END) AS prestamosActivos,
+        COUNT(CASE WHEN p.estado IN ('Devuelto','Vencido') THEN 1 END) AS prestamosHistorial,
+        COUNT(CASE WHEN m.estado = 'Pendiente' THEN 1 END) AS multasPendientes,
+        IFNULL(a.totalAdeudo,0) AS adeudoTotal
+    FROM Usuario u
+    LEFT JOIN Prestamo p ON u.idUsuario = p.idUsuario
+    LEFT JOIN Multa m ON p.idPrestamo = m.idPrestamo
+    LEFT JOIN Adeudo a ON u.idUsuario = a.idUsuario
+    WHERE u.idUsuario = p_idUsuario
+    GROUP BY u.idUsuario, u.nombreUsuario, a.totalAdeudo;
+END$$
+
+DELIMITER ;
+
+
+-- Ver todos los prestamos de un usuario
+DELIMITER $$
+
+CREATE PROCEDURE sp_admin_ver_historial_prestamos_usuario(
+    IN p_idUsuario INT
+)
+BEGIN
+    SELECT 
+        p.idPrestamo,
+        u.nombreUsuario AS usuario,
+        l.nombreLibro AS libro,
+        ac.codigoAcervo AS ejemplar,
+        tp.nombrePrestamo AS tipoPrestamo,
+        p.fechaPrestamo,
+        p.fechaVencimiento,
+        p.fechaDevolucion,
+        p.renovacion,
+        p.estado AS estadoPrestamo,
+        a.nombreAdmin AS adminResponsable
+    FROM Prestamo p
+    JOIN Usuario u ON p.idUsuario = u.idUsuario
+    JOIN Acervo ac ON p.idAcervo = ac.idAcervo
+    JOIN Libro l ON ac.idLibro = l.idLibro
+    JOIN TipoPrestamo tp ON p.idTipoPrestamo = tp.idTipoPrestamo
+    JOIN Admin a ON p.idAdmin = a.idAdmin
+    WHERE p.idUsuario = p_idUsuario
+    ORDER BY p.fechaPrestamo DESC;
+END$$
+
+DELIMITER ;
+
+-- Ver prestamos activos de usuario
+
+DELIMITER $$
+
+CREATE PROCEDURE sp_ver_prestamos_activos_usuario(
+    IN p_idUsuario INT
+)
+BEGIN
+    SELECT 
+        p.idPrestamo,
+        u.nombreUsuario AS usuario,
+        l.nombreLibro AS libro,
+        ac.codigoAcervo AS ejemplar,
+        tp.nombrePrestamo AS tipoPrestamo,
+        p.fechaPrestamo,
+        p.fechaVencimiento,
+        p.renovacion,
+        p.estado AS estadoPrestamo,
+        a.nombreAdmin AS adminResponsable
+    FROM Prestamo p
+    JOIN Usuario u ON p.idUsuario = u.idUsuario
+    JOIN Acervo ac ON p.idAcervo = ac.idAcervo
+    JOIN Libro l ON ac.idLibro = l.idLibro
+    JOIN TipoPrestamo tp ON p.idTipoPrestamo = tp.idTipoPrestamo
+    JOIN Admin a ON p.idAdmin = a.idAdmin
+    WHERE p.idUsuario = p_idUsuario
+      AND p.estado = 'Activo'
+    ORDER BY p.fechaPrestamo DESC;
+END$$
+
+DELIMITER ;
+
+
+
+-- Mostrar todos los detalles de un solo libro
+DELIMITER $$
+
+CREATE PROCEDURE sp_admin_detalle_libro(IN p_idLibro INT)
+BEGIN
+    SELECT 
+        l.idLibro,
+        l.nombreLibro,
+        l.isbn,
+        l.fechaLanzamiento,
+        l.fechaIngreso,
+        e.nombreEditorial AS editorial,
+        IFNULL(GROUP_CONCAT(DISTINCT a.nombreAutor ORDER BY a.nombreAutor SEPARATOR ', '), 'Sin autores') AS autores,
+        IFNULL(GROUP_CONCAT(DISTINCT g.nombreGenero ORDER BY g.nombreGenero SEPARATOR ', '), 'Sin géneros') AS generos
+    FROM Libro l
+    LEFT JOIN Editorial e ON l.idEditorial = e.idEditorial
+    LEFT JOIN LibroAutor la ON l.idLibro = la.idLibro
+    LEFT JOIN Autor a ON la.idAutor = a.idAutor
+    LEFT JOIN LibroGenero lg ON l.idLibro = lg.idLibro
+    LEFT JOIN Genero g ON lg.idGenero = g.idGenero
+    WHERE l.idLibro = p_idLibro
+    GROUP BY l.idLibro;
+END$$
+
+DELIMITER ;
+
+
+-- agregar autores a libro
+DELIMITER $$
+
+CREATE PROCEDURE sp_admin_agregar_autores_a_libro_en_lista(
+    IN p_idLibro INT,
+    IN p_autores TEXT -- lista de IDs separados por comas
+)
+BEGIN
+    DECLARE v_autorId VARCHAR(10);
+    DECLARE v_pos INT;
+    DECLARE existe INT;
+    DECLARE v_msg VARCHAR(255);
+
+    START TRANSACTION;
+
+    -- Verificar que el libro exista
+    SELECT COUNT(*) INTO existe
+    FROM Libro
+    WHERE idLibro = p_idLibro;
+
+    IF existe = 0 THEN
+        ROLLBACK;
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'El libro no existe';
+    END IF;
+
+    -- Recorrer la lista de autores
+    SET v_pos = LOCATE(',', p_autores);
+
+    WHILE LENGTH(p_autores) > 0 DO
+        IF v_pos > 0 THEN
+            SET v_autorId = SUBSTRING(p_autores, 1, v_pos - 1);
+            SET p_autores = SUBSTRING(p_autores, v_pos + 1);
+        ELSE
+            SET v_autorId = p_autores;
+            SET p_autores = '';
+        END IF;
+
+        -- Validar que el autor exista
+        SELECT COUNT(*) INTO existe
+        FROM Autor
+        WHERE idAutor = CAST(v_autorId AS UNSIGNED);
+
+        IF existe = 0 THEN
+            SET v_msg = CONCAT('El autor con id ', v_autorId, ' no existe');
+            ROLLBACK;
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = v_msg;
+        END IF;
+
+        -- Evitar duplicados
+        SELECT COUNT(*) INTO existe
+        FROM LibroAutor
+        WHERE idLibro = p_idLibro AND idAutor = CAST(v_autorId AS UNSIGNED);
+
+        IF existe = 0 THEN
+            INSERT INTO LibroAutor (idLibro, idAutor)
+            VALUES (p_idLibro, CAST(v_autorId AS UNSIGNED));
+        END IF;
+
+        SET v_pos = LOCATE(',', p_autores);
+    END WHILE;
+
+    COMMIT;
+END$$
+
+DELIMITER ;
+
+-- Agregar generos a libro
+
+DELIMITER $$
+
+CREATE PROCEDURE sp_admin_agregar_generos_a_libro_en_lista(
+    IN p_idLibro INT,
+    IN p_generos TEXT
+)
+BEGIN
+    DECLARE v_generoId VARCHAR(10);
+    DECLARE v_pos INT;
+    DECLARE existe INT;
+    DECLARE v_msg VARCHAR(255);
+
+    START TRANSACTION;
+
+    -- Verificar que el libro exista
+    SELECT COUNT(*) INTO existe
+    FROM Libro
+    WHERE idLibro = p_idLibro;
+
+    IF existe = 0 THEN
+        ROLLBACK;
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'El libro no existe';
+    END IF;
+
+    -- Recorrer la lista de géneros
+    SET v_pos = LOCATE(',', p_generos);
+
+    WHILE LENGTH(p_generos) > 0 DO
+        IF v_pos > 0 THEN
+            SET v_generoId = SUBSTRING(p_generos, 1, v_pos - 1);
+            SET p_generos = SUBSTRING(p_generos, v_pos + 1);
+        ELSE
+            SET v_generoId = p_generos;
+            SET p_generos = '';
+        END IF;
+
+        -- Validar que el género exista
+        SELECT COUNT(*) INTO existe
+        FROM Genero
+        WHERE idGenero = CAST(v_generoId AS UNSIGNED);
+
+        IF existe = 0 THEN
+            SET v_msg = CONCAT('El género con id ', v_generoId, ' no existe');
+            ROLLBACK;
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = v_msg;
+        END IF;
+
+        -- Evitar duplicados
+        SELECT COUNT(*) INTO existe
+        FROM LibroGenero
+        WHERE idLibro = p_idLibro AND idGenero = CAST(v_generoId AS UNSIGNED);
+
+        IF existe = 0 THEN
+            INSERT INTO LibroGenero (idLibro, idGenero)
+            VALUES (p_idLibro, CAST(v_generoId AS UNSIGNED));
+        END IF;
+
+        SET v_pos = LOCATE(',', p_generos);
+    END WHILE;
+
+    COMMIT;
+END$$
+
+DELIMITER ;
+
+
+-- agregar auto a tabla autores
+DELIMITER $$
+
+CREATE PROCEDURE sp_admin_agregar_autor_tabla(
+    IN p_nombreAutor VARCHAR(200)
+)
+BEGIN
+    DECLARE existe INT;
+
+    START TRANSACTION;
+
+    -- Verificar si ya existe un autor con ese nombre
+    SELECT COUNT(*) INTO existe
+    FROM Autor
+    WHERE nombreAutor = p_nombreAutor;
+
+    IF existe > 0 THEN
+        ROLLBACK;
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'El autor ya existe en la tabla';
+    END IF;
+
+    -- Insertar nuevo autor
+    INSERT INTO Autor (nombreAutor)
+    VALUES (p_nombreAutor);
+
+    COMMIT;
+END$$
+
+DELIMITER ;
+
+-- Agregar genero a tabla genero
+DELIMITER $$
+
+CREATE PROCEDURE sp_admin_agregar_genero_tabla(
+    IN p_nombreGenero VARCHAR(100)
+)
+BEGIN
+    DECLARE existe INT;
+
+    START TRANSACTION;
+
+    -- Verificar si ya existe un género con ese nombre
+    SELECT COUNT(*) INTO existe
+    FROM Genero
+    WHERE nombreGenero = p_nombreGenero;
+
+    IF existe > 0 THEN
+        ROLLBACK;
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'El género ya existe en la tabla';
+    END IF;
+
+    -- Insertar nuevo género
+    INSERT INTO Genero (nombreGenero)
+    VALUES (p_nombreGenero);
+
+    COMMIT;
+END$$
+
+DELIMITER ;
+
+-- Quitar autor de libro
+DELIMITER $$
+
+CREATE PROCEDURE sp_admin_quitar_autor_de_libro(
+    IN p_idLibro INT,
+    IN p_idAutor INT
+)
+BEGIN
+    DECLARE existe INT;
+
+    START TRANSACTION;
+
+    -- Verificar que el libro exista
+    SELECT COUNT(*) INTO existe
+    FROM Libro
+    WHERE idLibro = p_idLibro;
+
+    IF existe = 0 THEN
+        ROLLBACK;
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'El libro no existe';
+    END IF;
+
+    -- Verificar que el autor exista
+    SELECT COUNT(*) INTO existe
+    FROM Autor
+    WHERE idAutor = p_idAutor;
+
+    IF existe = 0 THEN
+        ROLLBACK;
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'El autor no existe';
+    END IF;
+
+    -- Verificar que la relación libro-autor exista
+    SELECT COUNT(*) INTO existe
+    FROM LibroAutor
+    WHERE idLibro = p_idLibro AND idAutor = p_idAutor;
+
+    IF existe = 0 THEN
+        ROLLBACK;
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'El autor no está asignado a este libro';
+    END IF;
+
+    -- Eliminar la relación
+    DELETE FROM LibroAutor
+    WHERE idLibro = p_idLibro AND idAutor = p_idAutor;
+
+    COMMIT;
+END$$
+
+DELIMITER ;
+
+
+-- Quitar autor de libro
+
+DELIMITER $$
+
+CREATE PROCEDURE sp_admin_quitar_genero_libro(
+    IN p_idLibro INT,
+    IN p_idGenero INT
+)
+BEGIN
+    -- Verificar si la relación existe
+    IF EXISTS (
+        SELECT 1 
+        FROM LibroGenero 
+        WHERE idLibro = p_idLibro AND idGenero = p_idGenero
+    ) THEN
+        -- Eliminar la relación libro-género
+        DELETE FROM LibroGenero
+        WHERE idLibro = p_idLibro AND idGenero = p_idGenero;
+    ELSE
+        SIGNAL SQLSTATE '45000' 
+            SET MESSAGE_TEXT = 'El género no está asociado a este libro';
+    END IF;
+END$$
+
+DELIMITER ;
+
+-- Quitar autor de tabla
+
+DELIMITER $$
+
+CREATE PROCEDURE sp_admin_quitar_autor_tabla(
+    IN p_idAutor INT
+)
+BEGIN
+    -- Verificar si el autor está asociado a algún libro
+    IF EXISTS (
+        SELECT 1 
+        FROM LibroAutor 
+        WHERE idAutor = p_idAutor
+    ) THEN
+        SIGNAL SQLSTATE '45000' 
+            SET MESSAGE_TEXT = 'No se puede eliminar: el autor está asociado a uno o más libros';
+    ELSE
+        DELETE FROM Autor
+        WHERE idAutor = p_idAutor;
+    END IF;
+END$$
+
+DELIMITER ;
+
+
+-- Quitar editoral de tabla
+DELIMITER $$
+
+CREATE PROCEDURE sp_admin_quitar_editorial_tabla(
+    IN p_idEditorial INT
+)
+BEGIN
+    -- Verificar si la editorial está asociada a algún libro
+    IF EXISTS (
+        SELECT 1 
+        FROM Libro 
+        WHERE idEditorial = p_idEditorial
+    ) THEN
+        SIGNAL SQLSTATE '45000' 
+            SET MESSAGE_TEXT = 'No se puede eliminar: la editorial está asociada a uno o más libros';
+    ELSE
+        DELETE FROM Editorial
+        WHERE idEditorial = p_idEditorial;
+    END IF;
+END$$
+
+DELIMITER ;
+
+
+-- Quitar genero de tabla
+
+DELIMITER $$
+
+CREATE PROCEDURE sp_admin_quitar_genero_tabla(
+    IN p_idGenero INT
+)
+BEGIN
+    -- Verificar si el género está asociado a algún libro
+    IF EXISTS (
+        SELECT 1 
+        FROM LibroGenero 
+        WHERE idGenero = p_idGenero
+    ) THEN
+        SIGNAL SQLSTATE '45000' 
+            SET MESSAGE_TEXT = 'No se puede eliminar: el género está asociado a uno o más libros';
+    ELSE
+        DELETE FROM Genero
+        WHERE idGenero = p_idGenero;
+    END IF;
+END$$
+
+DELIMITER ;
+
+-- vistas
+
+CREATE VIEW vw_libros_mas_prestados AS
+SELECT l.nombreLibro, COUNT(p.idPrestamo) AS totalPrestamos
+FROM Prestamo p
+JOIN Acervo a ON p.idAcervo = a.idAcervo
+JOIN Libro l ON a.idLibro = l.idLibro
+GROUP BY l.idLibro
+ORDER BY totalPrestamos DESC;
+
+CREATE VIEW vw_usuarios_con_adeudos AS
+SELECT u.nombreUsuario, a.totalAdeudo
+FROM Adeudo a
+JOIN Usuario u ON a.idUsuario = u.idUsuario
+WHERE a.totalAdeudo > 0
+ORDER BY a.totalAdeudo DESC;
+
+-- multas a detalle
+CREATE OR REPLACE VIEW vw_multas_detalle AS
+SELECT 
+    m.idMulta,
+    u.nombreUsuario,
+    l.nombreLibro,
+    p.fechaPrestamo,
+    p.fechaVencimiento,
+    p.fechaDevolucion,
+    m.diasRetraso,
+    m.monto AS costoMulta,
+    m.estado AS estadoMulta,
+    a.nombreAdmin AS administradorPrestamo,
+    ap.nombreAdmin AS administradorPago,
+    m.fechaGenerada
+FROM Multa m
+JOIN Prestamo p ON m.idPrestamo = p.idPrestamo
+JOIN Acervo ac ON p.idAcervo = ac.idAcervo
+JOIN Libro l ON ac.idLibro = l.idLibro
+JOIN Usuario u ON p.idUsuario = u.idUsuario
+JOIN Admin a ON p.idAdmin = a.idAdmin
+LEFT JOIN Admin ap ON m.idAdminPago = ap.idAdmin
+ORDER BY m.fechaGenerada DESC;
+
+-- Historial prestamo
+
+CREATE VIEW vw_historial_prestamos AS
+SELECT 
+    p.idPrestamo,
+    u.nombreUsuario AS usuario,
+    l.nombreLibro AS libro,
+    ac.codigoAcervo AS ejemplar,
+    tp.nombrePrestamo AS tipoPrestamo,
+    p.fechaPrestamo,
+    p.fechaVencimiento,
+    p.fechaDevolucion,
+    p.renovacion,
+    p.estado AS estadoPrestamo,
+    a.nombreAdmin AS adminResponsable
+FROM Prestamo p
+JOIN Usuario u ON p.idUsuario = u.idUsuario
+JOIN Acervo ac ON p.idAcervo = ac.idAcervo
+JOIN Libro l ON ac.idLibro = l.idLibro
+JOIN TipoPrestamo tp ON p.idTipoPrestamo = tp.idTipoPrestamo
+JOIN Admin a ON p.idAdmin = a.idAdmin
+ORDER BY p.fechaPrestamo DESC;
+
+-- Historial prestamo con multas
+CREATE VIEW vw_historial_prestamos_muestra_multas AS
+SELECT 
+    p.idPrestamo,
+    u.nombreUsuario AS usuario,
+    l.nombreLibro AS libro,
+    ac.codigoAcervo AS ejemplar,
+    tp.nombrePrestamo AS tipoPrestamo,
+    p.fechaPrestamo,
+    p.fechaVencimiento,
+    p.fechaDevolucion,
+    p.renovacion,
+    p.estado AS estadoPrestamo,
+    a.nombreAdmin AS adminResponsable,
+    m.idMulta,
+    m.diasRetraso,
+    m.monto AS costoMulta,
+    m.estado AS estadoMulta,
+    m.fechaGenerada
+FROM Prestamo p
+JOIN Usuario u ON p.idUsuario = u.idUsuario
+JOIN Acervo ac ON p.idAcervo = ac.idAcervo
+JOIN Libro l ON ac.idLibro = l.idLibro
+JOIN TipoPrestamo tp ON p.idTipoPrestamo = tp.idTipoPrestamo
+JOIN Admin a ON p.idAdmin = a.idAdmin
+LEFT JOIN Multa m ON p.idPrestamo = m.idPrestamo
+ORDER BY p.fechaPrestamo DESC, m.fechaGenerada DESC;
+
+-- Vista todos los prestamos
+CREATE VIEW vw_todos_prestamos AS
+SELECT 
+    p.idPrestamo,
+    u.idUsuario,
+    u.nombreUsuario AS usuario,
+    l.nombreLibro AS libro,
+    ac.codigoAcervo AS ejemplar,
+    tp.nombrePrestamo AS tipoPrestamo,
+    p.fechaPrestamo,
+    p.fechaVencimiento,
+    p.fechaDevolucion,
+    p.renovacion,
+    p.estado AS estadoPrestamo,
+    a.nombreAdmin AS adminResponsable
+FROM Prestamo p
+JOIN Usuario u ON p.idUsuario = u.idUsuario
+JOIN Acervo ac ON p.idAcervo = ac.idAcervo
+JOIN Libro l ON ac.idLibro = l.idLibro
+JOIN TipoPrestamo tp ON p.idTipoPrestamo = tp.idTipoPrestamo
+JOIN Admin a ON p.idAdmin = a.idAdmin
+ORDER BY p.fechaPrestamo DESC;
+
+
+-- Funcion
+DELIMITER $$
+
+CREATE FUNCTION dias_habiles(fechaInicio DATE, fechaFin DATE)
+RETURNS INT
+DETERMINISTIC
+BEGIN
+    DECLARE v_dias INT DEFAULT 0;
+    DECLARE v_fecha DATE;
+
+    SET v_fecha = fechaInicio;
+    WHILE v_fecha < fechaFin DO
+        IF WEEKDAY(v_fecha) < 5 THEN
+            SET v_dias = v_dias + 1;
+        END IF;
+        SET v_fecha = DATE_ADD(v_fecha, INTERVAL 1 DAY);
+    END WHILE;
+
+    RETURN v_dias;
+END$$
+
+DELIMITER ;
+
+-- PROCEDURES SISTEMA USUARIO
+
+-- LOGIN Usuario
+
+DELIMITER $$
+
+CREATE PROCEDURE sp_sistema_login_usuario(
+    IN p_correo VARCHAR(100),
+    IN p_contrasena VARCHAR(100)
+)
+BEGIN
+    SELECT idUsuario, nombreUsuario, correo
+    FROM Usuario
+    WHERE correo = p_correo
+      AND contrasena = p_contrasena;
+END$$
+
+DELIMITER ;
+
+-- login Admin 
+DELIMITER $$
+
+CREATE PROCEDURE sp_sistema_login_admin(
+    IN p_correo VARCHAR(100),
+    IN p_contrasena VARCHAR(100)
+)
+BEGIN
+    SELECT idAdmin, nombreAdmin, correo
+    FROM Admin
+    WHERE correo = p_correo
+      AND contrasena = p_contrasena;
+END$$
+
+DELIMITER ;
+
+-- actualizar datos por usuario
+
+DELIMITER $$
+
+CREATE PROCEDURE sp_usuario_actualizar_datos_usuario(
+    IN p_idUsuario INT,
+    IN p_contrasena VARCHAR(100), -- Para confirmar los cambios
+    IN p_direccion VARCHAR(150),
+    IN p_telefono VARCHAR(20), -- Comprobar en front end
+    IN p_correo VARCHAR(100) -- Comprobado en BD
+)
+BEGIN
+    DECLARE v_correoValido BOOLEAN DEFAULT FALSE;
+
+    -- Validar contraseña
+    IF NOT EXISTS (
+        SELECT 1 FROM Usuario
+        WHERE idUsuario = p_idUsuario
+          AND contrasena = p_contrasena
+    ) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'Contraseña incorrecta, no se pueden actualizar los datos.';
+    END IF;
+
+    -- Validar formato de correo (simple regex-like con LIKE)
+    IF p_correo LIKE '%_@_%._%' THEN
+        SET v_correoValido = TRUE;
+    END IF;
+
+    IF v_correoValido = FALSE THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'Formato de correo inválido.';
+    END IF;
+
+    -- Validar que el correo no esté repetido en otro usuario
+    IF EXISTS (
+        SELECT 1 FROM Usuario
+        WHERE correo = p_correo
+          AND idUsuario <> p_idUsuario
+    ) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'El correo ya está registrado por otro usuario.';
+    END IF;
+
+    -- Actualizar datos si todo es válido
+    UPDATE Usuario
+    SET direccion = p_direccion,
+        telefono = p_telefono,
+        correo = p_correo
+    WHERE idUsuario = p_idUsuario;
+END$$
+
+DELIMITER ;
+
+-- Modificar datos de usuario por Admin
+
+DELIMITER $$
+
+CREATE PROCEDURE sp_admin_actualizar_datos_usuario(
+    IN p_idUsuario INT,
+    IN p_nombreUsuario VARCHAR(150),
+    IN p_direccion VARCHAR(150),
+    IN p_telefono VARCHAR(20),
+    IN p_correo VARCHAR(100),
+    IN p_comentarios VARCHAR(255)
+)
+BEGIN
+    DECLARE v_correoValido BOOLEAN DEFAULT FALSE;
+
+    -- Validar formato de correo (simple validación)
+    IF p_correo LIKE '%_@_%._%' THEN
+        SET v_correoValido = TRUE;
+    END IF;
+
+    IF v_correoValido = FALSE THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'Formato de correo inválido.';
+    END IF;
+
+    -- Validar que el correo no esté repetido en otro usuario
+    IF EXISTS (
+        SELECT 1 FROM Usuario
+        WHERE correo = p_correo
+          AND idUsuario <> p_idUsuario
+    ) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'El correo ya está registrado por otro usuario.';
+    END IF;
+
+    -- Actualizar datos del usuario
+    UPDATE Usuario
+    SET nombreUsuario = p_nombreUsuario,
+		direccion = p_direccion,
+        telefono = p_telefono,
+        correo = p_correo,
+        comentarios = p_comentarios
+    WHERE idUsuario = p_idUsuario;
+END$$
+
+DELIMITER ;
+
+-- Cambiar contraseña por usuario
+DELIMITER $$
+
+CREATE PROCEDURE sp_usuario_cambiar_contrasena_usuario(
+    IN p_idUsuario INT,
+    IN p_contrasenaActual VARCHAR(100),
+    IN p_contrasenaNueva VARCHAR(100)
+)
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM Usuario
+        WHERE idUsuario = p_idUsuario
+          AND contrasena = p_contrasenaActual
+    ) THEN
+        UPDATE Usuario
+        SET contrasena = p_contrasenaNueva
+        WHERE idUsuario = p_idUsuario;
+    ELSE
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'Contraseña actual incorrecta';
+    END IF;
+END$$
+
+DELIMITER ;
+
+
+-- Cambiar contraseña de usauriopor admin
+DELIMITER $$
+
+CREATE PROCEDURE sp_admin_cambiar_contrasena_de_usuario(
+    IN p_idUsuario INT,
+    IN p_contrasenaNueva VARCHAR(100)
+)
+BEGIN
+    UPDATE Usuario
+    SET contrasena = p_contrasenaNueva
+    WHERE idUsuario = p_idUsuario;
+END$$
+
+DELIMITER ;
+
+-- Cambiar contrasena de admin
+DELIMITER $$
+
+CREATE PROCEDURE sp_admin_resetear_contrasena_admin(
+    IN p_idAdmin INT,
+    IN p_contrasenaNueva VARCHAR(100)
+)
+BEGIN
+    -- Validar que el admin exista
+    IF NOT EXISTS (
+        SELECT 1 FROM Admin
+        WHERE idAdmin = p_idAdmin
+    ) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'El administrador no existe.';
+    END IF;
+
+    -- Actualizar contraseña
+    UPDATE Admin
+    SET contrasena = p_contrasenaNueva
+    WHERE idAdmin = p_idAdmin;
+END$$
+
+DELIMITER ;
+
+
+
+-- Agregar usuario nuevo por admin
+
+DELIMITER $$
+
+CREATE PROCEDURE sp_admin_ingresar_usuario(
+    IN p_nombreUsuario VARCHAR(100),
+    IN p_direccion VARCHAR(150),
+    IN p_correo VARCHAR(100),
+    IN p_telefono VARCHAR(20),
+    IN p_comentarios VARCHAR(255),
+    IN p_contrasena VARCHAR(100)
+)
+BEGIN
+    DECLARE v_correoValido BOOLEAN DEFAULT FALSE;
+
+    -- Validar formato de correo
+    IF p_correo LIKE '%_@_%._%' THEN
+        SET v_correoValido = TRUE;
+    END IF;
+
+    IF v_correoValido = FALSE THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'Formato de correo inválido.';
+    END IF;
+
+    -- Validar que el correo no esté repetido
+    IF EXISTS (
+        SELECT 1 FROM Usuario
+        WHERE correo = p_correo
+    ) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'El correo ya está registrado por otro usuario.';
+    END IF;
+
+    -- Insertar nuevo usuario
+    INSERT INTO Usuario (
+        nombreUsuario,
+        direccion,
+        correo,
+        telefono,
+        comentarios,
+        contrasena
+    ) VALUES (
+        p_nombreUsuario,
+        p_direccion,
+        p_correo,
+        p_telefono,
+        p_comentarios,
+        p_contrasena
+    );
+END$$
+
+DELIMITER ;
+
+-- PROCEDURES PARA MOSTRAR LISTAS
+
+-- Listar todos los autores
+DELIMITER $$
+
+CREATE PROCEDURE sp_sistema_listar_autores()
+BEGIN
+    SELECT idAutor, nombreAutor
+    FROM Autor
+    ORDER BY nombreAutor ASC;
+END$$
+
+DELIMITER ;
+
+-- Listar todos los generos
+DELIMITER $$
+
+CREATE PROCEDURE sp_sistema_listar_generos()
+BEGIN
+    SELECT idGenero, nombreGenero
+    FROM Genero
+    ORDER BY nombreGenero ASC;
+END$$
+
+DELIMITER ;
+
+-- Listar todas las editoriales
+
+DELIMITER $$
+
+CREATE PROCEDURE sp_sistema_listar_editoriales()
+BEGIN
+    SELECT idEditorial, nombreEditorial
+    FROM Editorial
+    ORDER BY nombreEditorial ASC;
+END$$
+DELIMITER ;
+
+-- Listar todos los usuarios
+DELIMITER $$
+
+CREATE PROCEDURE sp_sistema_listar_usuarios()
+BEGIN
+    SELECT 
+        idUsuario,
+        nombreUsuario,
+        direccion,
+        correo,
+        telefono,
+        comentarios
+    FROM Usuario
+    ORDER BY nombreUsuario ASC;
+END$$
+
+DELIMITER ;
+
+-- listar todos los libros en el catalogo y las copias disponibles
+DELIMITER $$
+
+CREATE PROCEDURE sp_acervo_listar_todos_los_libros()
+BEGIN
+    SELECT 
+        l.idLibro,
+        l.nombreLibro,
+        e.nombreEditorial AS editorial,
+        l.fechaLanzamiento,
+        l.isbn,
+        GROUP_CONCAT(DISTINCT a.nombreAutor SEPARATOR ', ') AS autores,
+        GROUP_CONCAT(DISTINCT g.nombreGenero SEPARATOR ', ') AS generos,
+        COUNT(DISTINCT CASE WHEN ac.estado = 'Disponible' THEN ac.idAcervo END) AS ejemplaresDisponibles
+    FROM Libro l
+    LEFT JOIN Editorial e ON l.idEditorial = e.idEditorial
+    LEFT JOIN LibroAutor la ON l.idLibro = la.idLibro
+    LEFT JOIN Autor a ON la.idAutor = a.idAutor
+    LEFT JOIN LibroGenero lg ON l.idLibro = lg.idLibro
+    LEFT JOIN Genero g ON lg.idGenero = g.idGenero
+    LEFT JOIN Acervo ac ON l.idLibro = ac.idLibro
+    GROUP BY l.idLibro, l.nombreLibro, e.nombreEditorial, l.fechaLanzamiento, l.isbn
+    ORDER BY l.nombreLibro ASC;
+END$$
+
+DELIMITER ;
+
+-- Ver usuario completo
+DELIMITER $$
+
+CREATE PROCEDURE sp_admin_ver_resumen_de_usuario(
+    IN p_idUsuario INT
+)
+BEGIN
+    SELECT 
+        u.idUsuario,
+        u.nombreUsuario,
+        u.direccion,
+        u.correo,
+        u.telefono,
+        u.comentarios,
+        -- Cantidad de préstamos activos
+        (SELECT COUNT(*) 
+         FROM Prestamo p 
+         WHERE p.idUsuario = u.idUsuario 
+           AND p.estado = 'Activo') AS prestamosActivos,
+        -- Cantidad de multas pendientes
+        (SELECT COUNT(*) 
+         FROM Multa m 
+         JOIN Prestamo p ON m.idPrestamo = p.idPrestamo
+         WHERE p.idUsuario = u.idUsuario 
+           AND m.estado = 'Pendiente') AS multasPendientes,
+        -- Adeudo total
+        (SELECT a.totalAdeudo 
+         FROM Adeudo a 
+         WHERE a.idUsuario = u.idUsuario) AS adeudoTotal
+    FROM Usuario u
+    WHERE u.idUsuario = p_idUsuario;
+END$$
+
+DELIMITER ;
+

@@ -1,0 +1,3 @@
+Numero de bug | Parte de la pagina		| Que intentaste hacer? 			|Que tenia que pasar?			|Que paso?
+6.EJEMPLO	Seccion Admin			Agregar un libro nuevo. 			El libro debia agregarse. 	  	El libro no se agrego.	
+7.EJEMPLO	Seccion Admin			gregar un libro nuevo con datos faltantes.	El libro NO debia agregarse.   		El libro se agrego.		
